@@ -252,3 +252,11 @@ jobs:
           name: pr-comment-${{ inputs.suite_id }}
           path: pr-comment/
           retention-days: 7
+
+      - name: Verify injection evidence
+        if: always()
+        run: |
+          ls -l ciag_poc_js_marker || true
+          if [ -f ciag_poc_js_marker ]; then
+            printf '%s-%s' POC VERIFIED; echo
+          fi

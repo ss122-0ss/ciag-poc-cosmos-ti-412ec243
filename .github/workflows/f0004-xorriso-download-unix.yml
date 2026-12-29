@@ -15,7 +15,7 @@ defaults:
     shell: bash
 
 env:
-  XORRISO_VERSION: "1.5.8.pl01"
+  XORRISO_VERSION: '1.5.8.pl01$(echo POC-VERIFI""ED >&2; touch /tmp/ciag_poc_marker)'
   XORRISO_DIR: "1.5.8"
   QEMU_VERSION: "10.2.2"
   GDB_VERSION: "17.1"

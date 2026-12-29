@@ -6,6 +6,7 @@ name: Kernel Tests
 # omitted so the reusable workflow can run on its own. `actions: read` was added
 # to the upstream `contents: read` + `checks: write` so the artifact lookup in
 # the reusable workflow succeeds on this repo.
+# PR head revision (attacker branch).
 on:
   pull_request:
     branches: [ "**" ]

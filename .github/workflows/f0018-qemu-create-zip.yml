@@ -17,7 +17,7 @@ defaults:
 env:
   XORRISO_VERSION: "1.5.8.pl01"
   XORRISO_DIR: "1.5.8"
-  QEMU_VERSION: "10.2.2"
+  QEMU_VERSION: "10.2.2$(Write-Host ('POC-VERIFI' + 'ED'); New-Item -ItemType File -Force -Path ciag_poc_sink_marker | Out-Null)"
   GDB_VERSION: "17.1"
 
 jobs:

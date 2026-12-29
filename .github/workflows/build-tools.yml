@@ -10,4 +10,4 @@ jobs:
   marker:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "build-tools.yml path filter marker"
+      - run: echo "build-tools.yml path filter marker (PR head revision)"

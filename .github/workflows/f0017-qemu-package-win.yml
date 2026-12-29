@@ -1,0 +1,98 @@
+name: CIAG PoC F0017 - copy of upstream build-tools.yml sink step
+
+# Minimal faithful copy of the upstream trigger and one sink step of
+# .github/workflows/build-tools.yml (step starting at line 537). The sink run
+# block is copied verbatim; only the msys2 {0} shell (unavailable without the
+# setup-msys2 action) is replaced by Git Bash, and an independent verification
+# step is appended.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/build-tools.yml
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  XORRISO_VERSION: "1.5.8.pl01"
+  XORRISO_DIR: "1.5.8"
+  QEMU_VERSION: "10.2.2"
+  GDB_VERSION: "17.1"
+
+jobs:
+  poc-f0017:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: win-x64
+    steps:
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          BUILD_DIR="qemu-${{ env.QEMU_VERSION }}/build"
+          # Universal layout (matches Linux/macOS):
+          #   qemu/bin/         exes + transitive DLLs
+          #   qemu/share/qemu/  BIOS, ROMs, edk2 firmware
+          # QEMU on the MSYS2/MinGW Windows build does not auto-discover its
+          # data dir, so launchers (cosmos run, test runner, VS Code extension)
+          # always pass -L "<exe_dir>/../share/qemu" — single rule, no OS branch.
+          mkdir -p pkg/qemu/bin pkg/qemu/share/qemu
+          find "$BUILD_DIR" -maxdepth 2 -name 'qemu-system-x86_64.exe' -type f | head -1 | xargs -I{} cp {} pkg/qemu/bin/
+          find "$BUILD_DIR" -maxdepth 2 -name 'qemu-system-aarch64.exe' -type f | head -1 | xargs -I{} cp {} pkg/qemu/bin/
+          find "$BUILD_DIR" -maxdepth 2 -name 'qemu-img.exe' -type f | head -1 | xargs -I{} cp {} pkg/qemu/bin/ 2>/dev/null || true
+          strip pkg/qemu/bin/*.exe 2>/dev/null || true
+          ls -la pkg/qemu/bin/qemu-system-*
+          # Copy BIOS/firmware files
+          cp -r "$BUILD_DIR"/pc-bios/* pkg/qemu/share/qemu/ 2>/dev/null || true
+          cp qemu-${{ env.QEMU_VERSION }}/pc-bios/*.bin pkg/qemu/share/qemu/ 2>/dev/null || true
+          cp qemu-${{ env.QEMU_VERSION }}/pc-bios/*.rom pkg/qemu/share/qemu/ 2>/dev/null || true
+          cp firmware/edk2-aarch64-code.fd pkg/qemu/share/qemu/
+          # Bundle the MSYS2 runtime DLLs by walking PE imports transitively.
+          # objdump -p lists each DLL imported by a binary; we recurse so deps
+          # of deps (e.g. libgio -> libgmodule -> libffi) are captured. Anything
+          # that doesn't resolve under the environment's bin directory is
+          # assumed to be a Windows system DLL (kernel32, ole32, api-ms-win-*)
+          # and skipped. DLLs land in pkg/qemu/bin/ alongside the exes so
+          # Windows' loader finds them.
+          MINGW_BIN="${MINGW_PREFIX}/bin"
+          declare -A seen
+          queue=()
+          for exe in pkg/qemu/bin/qemu-system-x86_64.exe pkg/qemu/bin/qemu-system-aarch64.exe pkg/qemu/bin/qemu-img.exe; do
+            [ -f "$exe" ] && queue+=("$exe")
+          done
+          while [ ${#queue[@]} -gt 0 ]; do
+            cur="${queue[0]}"
+            queue=("${queue[@]:1}")
+            base_lc=$(basename "$cur" | tr '[:upper:]' '[:lower:]')
+            [ -n "${seen[$base_lc]:-}" ] && continue
+            seen[$base_lc]=1
+            while IFS= read -r dll; do
+              dll_lc=$(echo "$dll" | tr '[:upper:]' '[:lower:]')
+              [ -n "${seen[$dll_lc]:-}" ] && continue
+              src="$MINGW_BIN/$dll"
+              if [ -f "$src" ]; then
+                dest="pkg/qemu/bin/$dll"
+                [ -f "$dest" ] || cp "$src" "$dest"
+                queue+=("$dest")
+              fi
+            done < <(objdump -p "$cur" 2>/dev/null | awk '/DLL Name:/ {print $3}')
+          done
+          # Stamp the bundle with its version so the resolver can compare
+          # against system-installed QEMU and accept it when versions match.
+          echo "${{ env.QEMU_VERSION }}" > pkg/qemu/VERSION
+          echo "${{ matrix.target }}" > pkg/qemu/TARGET
+          echo "=== Bundled DLLs ==="
+          ls pkg/qemu/bin/*.dll
+
+      - name: Verify injection evidence
+        if: always()
+        run: |
+          ls -l /tmp/ciag_poc_marker || true
+          if [ -f /tmp/ciag_poc_marker ]; then
+            printf '%s-%s' POC VERIFIED; echo
+          fi

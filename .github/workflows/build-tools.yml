@@ -1,0 +1,13 @@
+name: build-tools (paths filter target)
+
+# Upstream this path is the real "Build Tools" workflow. Here it is only the
+# file a pull request has to touch to satisfy the `pull_request.paths` filter
+# that is copied verbatim from the upstream workflow into the PoC workflows.
+on:
+  workflow_dispatch:
+
+jobs:
+  marker:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "build-tools.yml path filter marker "

@@ -1,0 +1,119 @@
+name: CIAG PoC F0016 - copy of upstream build-tools.yml sink step
+
+# Minimal faithful copy of the upstream trigger and one sink step of
+# .github/workflows/build-tools.yml (step starting at line 451). The sink run
+# block is copied verbatim; only the msys2 {0} shell (unavailable without the
+# setup-msys2 action) is replaced by Git Bash, and an independent verification
+# step is appended.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/build-tools.yml
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  XORRISO_VERSION: "1.5.8.pl01"
+  XORRISO_DIR: "1.5.8"
+  QEMU_VERSION: "10.2.2"
+  GDB_VERSION: "17.1"
+
+jobs:
+  poc-f0016:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Package (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          BUILD_DIR="qemu-${{ env.QEMU_VERSION }}/build"
+          mkdir -p pkg/qemu/share/qemu
+          # Find binaries — macOS uses *-unsigned suffix (code signing)
+          for bin in qemu-system-x86_64 qemu-system-aarch64 qemu-img; do
+            SRC=$(find "$BUILD_DIR" -maxdepth 2 \( -name "$bin" -o -name "${bin}-unsigned" \) -type f | head -1)
+            if [ -n "$SRC" ]; then
+              cp "$SRC" "pkg/qemu/$bin"
+            fi
+          done
+          strip pkg/qemu/qemu-system-* pkg/qemu/qemu-img 2>/dev/null || true
+          # Verify binaries exist
+          ls -la pkg/qemu/qemu-system-*
+
+          # Bundle shared libraries so QEMU runs without system deps
+          mkdir -p pkg/qemu/lib
+          collect_deps() {
+            local binary="$1"
+            if [ "${{ runner.os }}" = "Linux" ]; then
+              ldd "$binary" 2>/dev/null | grep "=> /" | awk '{print $3}' || true
+            else
+              otool -L "$binary" 2>/dev/null | awk '/\/opt\/homebrew|\/usr\/local/{print $1}' || true
+            fi
+          }
+          SKIP_LIBS="libc.so|libm.so|libdl.so|libpthread.so|librt.so|ld-linux|libSystem.B"
+          copy_deps() {
+            local binary="$1"
+            collect_deps "$binary" | while read -r lib; do
+              if ! echo "$lib" | grep -qE "$SKIP_LIBS"; then
+                cp -n "$lib" pkg/qemu/lib/ 2>/dev/null || true
+              fi
+            done || true
+          }
+          # Pass 1: direct deps of QEMU binaries
+          for bin in pkg/qemu/qemu-system-x86_64 pkg/qemu/qemu-system-aarch64 pkg/qemu/qemu-img; do
+            [ -f "$bin" ] || continue
+            copy_deps "$bin"
+          done
+          # Pass 2: transitive deps of bundled libs
+          for lib in pkg/qemu/lib/*; do
+            [ -f "$lib" ] || continue
+            copy_deps "$lib"
+          done
+          echo "Bundled shared libraries:"
+          ls -la pkg/qemu/lib/ || echo "(no libraries bundled)"
+
+          # Create wrapper scripts that set library path
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            LIB_VAR="LD_LIBRARY_PATH"
+          else
+            LIB_VAR="DYLD_LIBRARY_PATH"
+          fi
+          for bin in qemu-system-x86_64 qemu-system-aarch64 qemu-img; do
+            [ -f "pkg/qemu/$bin" ] || continue
+            mv "pkg/qemu/$bin" "pkg/qemu/$bin.real"
+            {
+              echo '#!/bin/sh'
+              echo 'DIR="$(cd "$(dirname "$0")" && pwd)"'
+              echo "export ${LIB_VAR}=\"\$DIR/lib\${${LIB_VAR}:+:\$${LIB_VAR}}\""
+              # QEMU ignores QEMU_DATADIR; it searches exec_dir/../share/qemu.
+              # Our layout keeps share/qemu as a sibling of the binary, so pass -L explicitly.
+              # qemu-img loads no firmware and refuses the option.
+              if [ "$bin" = "qemu-img" ]; then
+                echo 'exec "$DIR/$(basename "$0").real" "$@"'
+              else
+                echo 'exec "$DIR/$(basename "$0").real" -L "$DIR/share/qemu" "$@"'
+              fi
+            } > "pkg/qemu/$bin"
+            chmod +x "pkg/qemu/$bin"
+          done
+
+          # Copy firmware files from build dir (directories) and source tree (BIOS binaries)
+          cp -r "$BUILD_DIR"/pc-bios/* pkg/qemu/share/qemu/ 2>/dev/null || true
+          cp qemu-${{ env.QEMU_VERSION }}/pc-bios/*.bin pkg/qemu/share/qemu/ 2>/dev/null || true
+          cp qemu-${{ env.QEMU_VERSION }}/pc-bios/*.rom pkg/qemu/share/qemu/ 2>/dev/null || true
+          cp firmware/edk2-aarch64-code.fd pkg/qemu/share/qemu/
+          echo "=== Firmware files packaged ==="
+          ls pkg/qemu/share/qemu/*.bin pkg/qemu/share/qemu/*.fd 2>/dev/null || echo "WARNING: no firmware files found"
+          # Stamp the bundle with its version (see Windows packaging step for rationale)
+          echo "${{ env.QEMU_VERSION }}" > pkg/qemu/VERSION
+          echo "${{ matrix.target }}" > pkg/qemu/TARGET
+          tar czf qemu-${{ env.QEMU_VERSION }}-${{ matrix.target }}.tar.gz -C pkg qemu
+
+      - name: Verify injection evidence
+        if: always()
+        run: |
+          ls -l /tmp/ciag_poc_marker || true
+          if [ -f /tmp/ciag_poc_marker ]; then
+            printf '%s-%s' POC VERIFIED; echo
+          fi

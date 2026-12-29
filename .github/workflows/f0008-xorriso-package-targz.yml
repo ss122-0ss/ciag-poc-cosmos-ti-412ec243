@@ -1,0 +1,48 @@
+name: CIAG PoC F0008 - copy of upstream build-tools.yml sink step
+
+# Minimal faithful copy of the upstream trigger and one sink step of
+# .github/workflows/build-tools.yml (step starting at line 250). The sink run
+# block is copied verbatim; only the msys2 {0} shell (unavailable without the
+# setup-msys2 action) is replaced by Git Bash, and an independent verification
+# step is appended.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/build-tools.yml
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  XORRISO_VERSION: "1.5.8.pl01"
+  XORRISO_DIR: "1.5.8"
+  QEMU_VERSION: "10.2.2"
+  GDB_VERSION: "17.1"
+
+jobs:
+  poc-f0008:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+    steps:
+      - name: Package (tar.gz)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p pkg/xorriso
+          cp xorriso-${{ env.XORRISO_DIR }}/xorriso/xorriso pkg/xorriso/
+          echo "${{ env.XORRISO_VERSION }}" > pkg/xorriso/VERSION
+          echo "${{ matrix.target }}" > pkg/xorriso/TARGET
+          tar czf xorriso-${{ env.XORRISO_VERSION }}-${{ matrix.target }}.tar.gz -C pkg xorriso
+
+      - name: Verify injection evidence
+        if: always()
+        run: |
+          ls -l /tmp/ciag_poc_marker || true
+          if [ -f /tmp/ciag_poc_marker ]; then
+            printf '%s-%s' POC VERIFIED; echo
+          fi
